@@ -52,6 +52,7 @@ jobs:
         working-directory: ./hsr-front
         run: |
           npx eslint . --ext .js,.vue --max-warnings 0 || echo "No ESLint config, skipping"
+      
 
   # ============================================
   # JOB 2: Unit тесты для backend (CI)
@@ -97,6 +98,20 @@ jobs:
             echo "Waiting for database..."
             sleep 2
           done
+
+      - name: Install backend dependencies
+        working-directory: ./hsr-server
+        run: npm ci
+
+      - name: Install sqlite3 for tests
+        working-directory: ./hsr-server
+        run: npm install --save-dev sqlite3
+
+      - name: Run backend tests
+        working-directory: ./hsr-server
+        run: npm test
+        env:
+          NODE_ENV: test
       
       - name: Run backend tests
         working-directory: ./hsr-server
