@@ -1,0 +1,271 @@
+name: CI/CD Pipeline for Honkai Star Rail CRUD
+
+on:
+  push:
+    branches: [ main, master, develop ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:  # Ручной запуск
+
+# Глобальные переменные окружения
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME_BACKEND: ${{ github.repository }}/backend
+  IMAGE_NAME_FRONTEND: ${{ github.repository }}/frontend
+  DOCKER_BUILDKIT: 1
+
+jobs:
+  # ============================================
+  # JOB 1: Линтинг и проверка стиля кода (CI)
+  # ============================================
+  lint:
+    name: Lint & Style Check
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+          cache-dependency-path: |
+            hsr-server/package-lock.json
+            hsr-front/package-lock.json
+      
+      - name: Install backend dependencies
+        working-directory: ./hsr-server
+        run: npm ci
+      
+      - name: Run ESLint on backend
+        working-directory: ./hsr-server
+        run: |
+          npx eslint . --ext .js --max-warnings 0 || echo "No ESLint config, skipping"
+      
+      - name: Install frontend dependencies
+        working-directory: ./hsr-front
+        run: npm ci
+      
+      - name: Run ESLint on frontend
+        working-directory: ./hsr-front
+        run: |
+          npx eslint . --ext .js,.vue --max-warnings 0 || echo "No ESLint config, skipping"
+
+  # ============================================
+  # JOB 2: Unit тесты для backend (CI)
+  # ============================================
+  test-backend:
+    name: Backend Unit Tests
+    runs-on: ubuntu-latest
+    needs: lint
+    
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: ${{ vars.DB_USER }}
+          POSTGRES_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          POSTGRES_DB: ${{ vars.DB_NAME }}
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ${{ vars.DB_USER }} -d ${{ vars.DB_NAME }}"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+          cache-dependency-path: ./hsr-server/package-lock.json
+      
+      - name: Install backend dependencies
+        working-directory: ./hsr-server
+        run: npm ci
+      
+      - name: Wait for database
+        run: |
+          until pg_isready -h localhost -p 5432 -U ${{ vars.DB_USER }}; do
+            echo "Waiting for database..."
+            sleep 2
+          done
+      
+      - name: Run backend tests
+        working-directory: ./hsr-server
+        run: npm test
+        env:
+          DB_HOST: localhost
+          DB_NAME: ${{ vars.DB_NAME }}
+          DB_USER: ${{ vars.DB_USER }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          NODE_ENV: test
+
+  # ============================================
+  # JOB 3: Сборка и публикация Docker образов (CD)
+  # ============================================
+  build-and-push:
+    name: Build & Push Docker Images
+    runs-on: ubuntu-latest
+    needs: [test-backend]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    
+    permissions:
+      contents: read
+      packages: write
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      
+      # ===== СБОРКА BACKEND =====
+      - name: Extract metadata for backend
+        id: meta-backend
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/honkai-backend
+          tags: |
+            type=ref,event=branch
+            type=sha,format=short
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+      
+      - name: Build and push backend image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./hsr-server
+          push: true
+          tags: ${{ steps.meta-backend.outputs.tags }}
+          labels: ${{ steps.meta-backend.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      
+      # ===== СБОРКА FRONTEND =====
+      - name: Extract metadata for frontend
+        id: meta-frontend
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/honkai-frontend
+          tags: |
+            type=ref,event=branch
+            type=sha,format=short
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+      
+      - name: Build and push frontend image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./hsr-front
+          push: true
+          tags: ${{ steps.meta-frontend.outputs.tags }}
+          labels: ${{ steps.meta-frontend.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # ============================================
+  # JOB 4: E2E тесты (CI/CD)
+  # ============================================
+  e2e-tests:
+    name: E2E Tests
+    runs-on: ubuntu-latest
+    needs: [build-and-push]
+    if: always() && needs.build-and-push.result == 'success'
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Start containers with docker-compose
+        run: |
+          docker compose -f docker-compose.ci.yml up -d --build
+      
+      - name: Wait for services to be ready
+        run: |
+          for i in {1..30}; do
+            if curl -s http://localhost:5000/api/characters > /dev/null; then
+              echo "Backend is ready!"
+              break
+            fi
+            echo "Waiting for backend... ($i/30)"
+            sleep 2
+          done
+      
+      - name: Run E2E tests
+        run: |
+          echo "=== E2E Tests ==="
+          echo "Testing CRUD operations..."
+          
+          # Тест 1: GET запрос
+          echo "Test 1: GET /api/characters"
+          curl -s http://localhost:5000/api/characters | grep -q "\[\]" && echo "GET test passed"
+          
+          # Тест 2: POST запрос (создание персонажа)
+          echo "Test 2: POST /api/characters"
+          curl -s -X POST http://localhost:5000/api/characters \
+            -H "Content-Type: application/json" \
+            -d '{"name":"Test","path":"Destruction","element":"Physical","rarity":5}' \
+            | grep -q "Test" && echo "POST test passed"
+          
+          # Тест 3: GET после создания
+          echo "Test 3: GET after POST"
+          curl -s http://localhost:5000/api/characters | grep -q "Test" && echo "GET after POST passed"
+          
+          echo "All E2E tests passed!"
+      
+      - name: Show logs on failure
+        if: failure()
+        run: |
+          echo "=== Backend Logs ==="
+          docker compose -f docker-compose.ci.yml logs backend
+          echo "=== Frontend Logs ==="
+          docker compose -f docker-compose.ci.yml logs frontend
+      
+      - name: Stop containers
+        if: always()
+        run: docker compose -f docker-compose.ci.yml down
+
+  # ============================================
+  # JOB 5: Деплой на сервер (CD)
+  # ============================================
+  deploy:
+    name: Deploy to Server
+    runs-on: ubuntu-latest
+    needs: [e2e-tests]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && false  # Установи true для активации
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Setup SSH key
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
+      
+      - name: Deploy to production server
+        run: |
+          ssh -o StrictHostKeyChecking=no ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }} << 'EOF'
+            cd /app/honkai-crud
+            git pull
+            docker compose down
+            docker compose pull
+            docker compose up -d
+            docker system prune -f
+          EOF

@@ -1,0 +1,40 @@
+version: '3.8'
+
+services:
+  backend:
+    build: ./hsr-server
+    container_name: honkai-backend-test
+    environment:
+      DB_HOST: db
+      DB_NAME: test_db
+      DB_USER: test_user
+      DB_PASSWORD: test_password
+      PORT: 5000
+    ports:
+      - "5000:5000"
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - test-network
+
+  db:
+    image: postgres:15-alpine
+    container_name: honkai-db-test
+    environment:
+      POSTGRES_DB: test_db
+      POSTGRES_USER: test_user
+      POSTGRES_PASSWORD: test_password
+    ports:
+      - "5432:5432"
+    networks:
+      - test-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U test_user -d test_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+networks:
+  test-network:
+    driver: bridge

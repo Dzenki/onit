@@ -1,0 +1,25 @@
+{
+	"name": "hsr-server",
+	"version": "1.0.0",
+	"description": "hsr server",
+	"main": "server.js",
+	"type": "module",
+	"scripts": {
+		"dev": "set NODE_ENV=development && node server.js",
+		"start": "set NODE_ENV=production && node server.js",
+		"prod": "set NODE_ENV=production && node server.js",
+		"dev:cross": "cross-env NODE_ENV=development node server.js",
+		"test": "jest --forceExit"
+	},
+	"dependencies": {
+		"cors": "^2.8.5",
+		"express": "^4.22.1",
+		"http-proxy-middleware": "^2.0.6",
+		"pg": "^8.20.0",
+		"sequelize": "^6.37.8"
+	},
+	"devDependencies": {
+		"jest": "^29.7.0",
+		"supertest": "^7.0.0"
+	}
+}
