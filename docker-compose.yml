@@ -1,9 +1,7 @@
 version: '3.8'
 
 services:
-  # ============================================
   # PostgreSQL база данных
-  # ============================================
   db:
     image: postgres:15-alpine
     container_name: honkai-db
@@ -25,9 +23,7 @@ services:
       retries: 5
     restart: unless-stopped
 
-  # ============================================
   # Backend приложение (Express + Sequelize)
-  # ============================================
   backend:
     build: ./hsr-server
     container_name: honkai-backend
@@ -43,8 +39,7 @@ services:
       - honkai-network
     depends_on:
       db:
-        condition: service_healthy  # Ждём здоровый статус БД
-    # Healthcheck для backend
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:5000/api/characters"]
       interval: 30s
@@ -53,9 +48,7 @@ services:
       start_period: 40s
     restart: unless-stopped
 
-  # ============================================
   # Frontend приложение (Vue + Nginx)
-  # ============================================
   frontend:
     build: ./hsr-front
     container_name: honkai-frontend
@@ -68,16 +61,12 @@ services:
         condition: service_started
     restart: unless-stopped
 
-# ============================================
 # Volumes для сохранения данных БД
-# ============================================
 volumes:
   postgres_data:
     name: honkai_postgres_data
 
-# ============================================
 # Сеть для контейнеров
-# ============================================
 networks:
   honkai-network:
     driver: bridge

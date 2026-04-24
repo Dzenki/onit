@@ -2,7 +2,6 @@ const request = require('supertest');
 const express = require('express');
 const { Sequelize } = require('sequelize');
 
-// Проверяем, что sqlite3 установлен
 try {
     require('sqlite3');
     console.log('✅ sqlite3 is available');

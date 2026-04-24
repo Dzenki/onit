@@ -7,7 +7,6 @@ on:
     branches: [ main, master ]
   workflow_dispatch:  # Ручной запуск
 
-# Глобальные переменные окружения
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME_BACKEND: ${{ github.repository }}/backend
@@ -15,9 +14,7 @@ env:
   DOCKER_BUILDKIT: 1
 
 jobs:
-  # ============================================
   # JOB 1: Линтинг и проверка стиля кода (CI)
-  # ============================================
   lint:
     name: Lint & Style Check
     runs-on: ubuntu-latest
@@ -54,9 +51,7 @@ jobs:
           npx eslint . --ext .js,.vue --max-warnings 0 || echo "No ESLint config, skipping"
       
 
-  # ============================================
   # JOB 2: Unit тесты для backend (CI)
-  # ============================================
   test-backend:
     name: Backend Unit Tests
     runs-on: ubuntu-latest
@@ -123,9 +118,7 @@ jobs:
           DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
           NODE_ENV: test
 
-  # ============================================
   # JOB 3: Сборка и публикация Docker образов (CD)
-  # ============================================
   build-and-push:
     name: Build & Push Docker Images
     runs-on: ubuntu-latest
@@ -194,9 +187,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  # ============================================
   # JOB 4: E2E тесты (CI/CD)
-  # ============================================
   e2e-tests:
     name: E2E Tests
     runs-on: ubuntu-latest
@@ -256,9 +247,7 @@ jobs:
         if: always()
         run: docker compose -f docker-compose.ci.yml down
 
-  # ============================================
   # JOB 5: Деплой на сервер (CD)
-  # ============================================
   deploy:
     name: Deploy to Server
     runs-on: ubuntu-latest
